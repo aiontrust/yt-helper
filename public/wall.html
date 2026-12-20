@@ -1,0 +1,205 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Feed Desktop</title>
+<style>
+ :root{color-scheme:dark;--bar:44px;--task:38px}
+ html,body{margin:0;height:100%;overflow:hidden;background:#0d0f14;color:#eee;font:14px system-ui}
+ input,select,textarea,button{background:#222;color:#eee;border:1px solid #444;border-radius:6px;padding:.3rem .6rem;font:inherit}
+ button{cursor:pointer} button:hover{background:#333}
+ header{position:fixed;inset:0 0 auto 0;height:var(--bar);display:flex;gap:.4rem;align-items:center;padding:0 .5rem;background:#1b1b1b;z-index:100000;box-sizing:border-box;overflow-x:auto;white-space:nowrap}
+ #desk{position:fixed;left:0;right:0;top:var(--bar);bottom:var(--task);background:radial-gradient(circle at 30% 20%,#1a2233,#0d0f14 70%);overflow:hidden}
+ #tasks{position:fixed;left:0;right:0;bottom:0;height:var(--task);display:flex;gap:4px;align-items:center;padding:0 6px;background:#1b1b1b;overflow-x:auto;z-index:100000;box-sizing:border-box}
+ #tasks button{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #tasks button.on{background:#2b5cff;border-color:#2b5cff} #tasks button.min{opacity:.55}
+ .win{box-sizing:border-box;position:absolute;display:flex;flex-direction:column;background:#1a1a1a;border:1px solid #333;border-radius:8px;box-shadow:0 6px 24px #0009;overflow:hidden;min-width:260px;min-height:180px}
+ .win.focus{border-color:#2b5cff;box-shadow:0 8px 32px #000c}
+ .win.min{display:none}
+ .title{display:flex;align-items:center;gap:4px;padding:3px 4px 3px 8px;background:#242424;cursor:grab;user-select:none;touch-action:none;flex:none}
+ .win.focus .title{background:#22305a} .title b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+ .title button{padding:0 .45rem;line-height:1.5}
+ .tag{font-size:10px;background:#333;border-radius:4px;padding:1px 5px;color:#9ab}
+ .body{position:relative;flex:1;display:flex;flex-direction:column;min-height:0}
+ .viewer{flex:1;min-height:0;background:#000;overflow:hidden}
+ .viewer iframe{width:100%;height:100%;border:0;display:block}
+ .card{height:100%;box-sizing:border-box;padding:10px;overflow:auto;background:#161616}
+ .card img{max-width:100%;border-radius:6px;margin-bottom:6px} .card a{color:#8cf;word-break:break-word}
+ .list{flex:none;height:96px;overflow:auto;display:flex;flex-direction:column;gap:2px;background:#1a1a1a}
+ .win.nolist .list{display:none}
+ .list div{padding:3px 6px;border-radius:4px;cursor:pointer;flex:none} .list div:hover,.list div.on{background:#2a2a2a}
+ .list small{color:#999;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .shield{position:absolute;inset:0;z-index:5}                /* first click on an unfocused window focuses it, not the video */
+ .win.focus .shield{display:none}
+ body.dragging .win iframe{pointer-events:none} body.dragging .win.focus .shield{display:block}
+ .grip{position:absolute;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;z-index:6;touch-action:none;
+  background:linear-gradient(135deg,transparent 55%,#667 55%,#667 65%,transparent 65%,transparent 75%,#667 75%,#667 85%,transparent 85%)}
+ .win.max .grip{display:none}
+ dialog{background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:10px;width:min(560px,94vw)}
+ dialog input,dialog select,dialog textarea{width:100%;box-sizing:border-box;margin:.2rem 0 .6rem}
+ .msg{color:#8bc;font-size:12px} .row{display:flex;gap:6px;align-items:center;padding:3px 0}.row span{flex:1}
+ #empty{position:absolute;inset:0;display:grid;place-items:center;color:#667;pointer-events:none}
+ #empty[hidden]{display:none}
+</style>
+<header>
+ <b>Feed Desktop</b>
+ <button id="manage">+ Sources</button>
+ <button id="tile" title="Arrange windows in a grid">▦ Tile</button>
+ <button id="cascade" title="Stack windows with offset">❐ Cascade</button>
+ <button id="refreshall">↻ All</button>
+ <span id="who" class="msg"></span><span class="msg" id="msg"></span>
+ <button id="yt" hidden>Link YouTube</button><button id="invite" hidden>Invite</button>
+ <button id="tok">Userscript token</button><button id="out">Log out</button>
+</header>
+<div id="desk"><div id="empty">Add a source, then it opens as a window.</div></div>
+<div id="tasks"></div>
+
+<dialog id="dlg"><form method="dialog">
+ <h3>Add a source</h3>
+ <input id="nm" placeholder="Name (optional)">
+ <select id="ty">
+  <option value="youtube">YouTube (channel UC… / @handle / playlist PL…)</option>
+  <option value="vimeo">Vimeo (username / channels/NAME)</option>
+  <option value="reddit">Reddit (r/subreddit or u/user)</option>
+  <option value="mastodon">Mastodon (@user@instance.tld)</option>
+  <option value="bluesky">Bluesky (handle)</option>
+  <option value="hn">Hacker News (front / newest / best / ask / show)</option>
+  <option value="rss">Any RSS/Atom feed URL</option>
+  <option value="embeds">Embeds: X / Instagram / TikTok post URLs, twitch:name</option>
+ </select>
+ <textarea id="rf" rows="2" placeholder="Reference"></textarea>
+ <button value="x" id="addsrc">Add source</button>
+ <h4>Your sources</h4><div id="srclist"></div>
+ <button value="x">Close</button>
+</form></dialog>
+
+<script>
+const $=s=>document.querySelector(s), msg=t=>$("#msg").textContent=t;
+const api=async(path,method="GET",body)=>{
+  const r=await fetch(path.startsWith("/auth")?path:"/api"+path,{method,headers:{"content-type":"application/json","x-csrf":"1"},body:body&&JSON.stringify(body)});
+  if(r.status===401){ location.href="/login.html"; throw new Error("login required"); }
+  const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||r.status); return j;
+};
+const el=(t,props={},...kids)=>{const e=Object.assign(document.createElement(t),props); e.append(...kids); return e;};
+const safeUrl=u=>/^https?:\/\//i.test(u||"")?u:"";
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+let sources=[], layout=[], saved={}; const wins=new Map(); let Z=10, focused=null;
+
+const embedSrc=e=>({
+  youtube:`https://www.youtube-nocookie.com/embed/${e.id}?autoplay=1&mute=1&rel=0`,
+  vimeo:`https://player.vimeo.com/video/${e.id}?autoplay=1&muted=1`,
+  twitch:`https://player.twitch.tv/?channel=${encodeURIComponent(e.id)}&parent=${encodeURIComponent(location.hostname)}&muted=true`,
+  x:`https://platform.twitter.com/embed/Tweet.html?id=${e.id}&theme=dark`,
+  instagram:`https://www.instagram.com/${e.path==="reel"?"reel":"p"}/${encodeURIComponent(e.id)}/embed`,
+  tiktok:`https://www.tiktok.com/embed/v2/${e.id}`,
+}[e.kind]);
+
+// ---------- content ----------
+function show(p,item){
+  const v=p.viewer; v.replaceChildren();
+  if(item.embed&&embedSrc(item.embed)){
+    const f=el("iframe",{src:embedSrc(item.embed),allow:"autoplay; encrypted-media; picture-in-picture; fullscreen",allowFullscreen:true,referrerPolicy:"strict-origin-when-cross-origin"});
+    f.setAttribute("sandbox","allow-scripts allow-same-origin allow-popups allow-presentation"); v.append(f);
+  } else {
+    const c=el("div",{className:"card"});
+    if(item.thumb) c.append(el("img",{src:item.thumb,referrerPolicy:"no-referrer"}));
+    const a=el("a",{textContent:item.title,target:"_blank",rel:"noopener noreferrer"}); if(safeUrl(item.link)) a.href=item.link;
+    c.append(el("b",{},a), el("div",{className:"msg",textContent:[item.author,item.published&&new Date(item.published).toLocaleString()].filter(Boolean).join(" · ")}), el("p",{textContent:item.summary||""}));
+    v.append(c);
+  }
+  [...p.list.children].forEach(d=>d.classList.toggle("on",d.dataset.id===item.id)); p.cur=item;
+}
+async function load(p,keep){
+  try{
+    const items=await api(`/sources/${p.src.id}/items`); p.items=items; p.list.replaceChildren();
+    items.forEach(it=>{const d=el("div",{},it.title,el("small",{textContent:[it.author,it.published&&new Date(it.published).toLocaleDateString()].filter(Boolean).join(" · ")}));
+      d.dataset.id=it.id; d.onclick=()=>show(p,it); p.list.append(d);});
+    if(!items.length) p.list.textContent="Nothing found."; else if(!keep||!p.cur) show(p,items[0]);
+  }catch(e){ p.list.textContent=e.message; }
+}
+
+// ---------- window manager ----------
+const desk=()=>$("#desk").getBoundingClientRect();
+function apply(p){
+  const d=desk(), g=p.g, w=p.el;
+  if(g.max){ Object.assign(w.style,{left:0,top:0,width:d.width+"px",height:d.height+"px"}); }
+  else Object.assign(w.style,{left:g.x+"px",top:g.y+"px",width:g.w+"px",height:g.h+"px"});
+  w.style.zIndex=p.z; w.classList.toggle("max",!!g.max); w.classList.toggle("min",!!g.min);
+  p.task.classList.toggle("min",!!g.min); p.task.classList.toggle("on",focused===p&&!g.min);
+}
+function focus(p){ if(p.g.min){p.g.min=false;} focused=p; p.z=++Z; wins.forEach(q=>{q.el.classList.toggle("focus",q===p); apply(q);}); persist(); }
+function constrain(p){ const d=desk(); p.g.w=clamp(p.g.w,260,Math.max(260,d.width)); p.g.h=clamp(p.g.h,180,Math.max(180,d.height));
+  p.g.x=clamp(p.g.x,-p.g.w+80,Math.max(0,d.width-80)); p.g.y=clamp(p.g.y,0,Math.max(0,d.height-30)); }
+function dragStart(p,e,mode){
+  if(e.button!==0||e.target.closest("button")&&mode==="move") return;
+  if(p.g.max&&mode==="size") return; focus(p); e.preventDefault();
+  let sx=e.clientX, sy=e.clientY, g0={...p.g}, restored=!p.g.max; document.body.classList.add("dragging");
+  const mv=ev=>{
+    if(!restored){ /* a maximized window only un-maximizes once the mouse really moves, so double-click still works */
+      if(Math.hypot(ev.clientX-sx,ev.clientY-sy)<5) return;
+      const d=desk(); p.g.max=false; p.g.w=p.prev?.w||520; p.g.h=p.prev?.h||380;
+      sx=ev.clientX; sy=ev.clientY; g0={...p.g,x:clamp(sx-p.g.w/2,0,Math.max(0,d.width-p.g.w)),y:0}; restored=true; }
+    const dx=ev.clientX-sx, dy=ev.clientY-sy;
+    if(mode==="move"){ p.g.x=g0.x+dx; p.g.y=g0.y+dy; } else { p.g.w=g0.w+dx; p.g.h=g0.h+dy; }
+    constrain(p); apply(p); };
+  const up=()=>{ removeEventListener("pointermove",mv); document.body.classList.remove("dragging"); persist(); };
+  addEventListener("pointermove",mv); addEventListener("pointerup",up,{once:true}); addEventListener("pointercancel",up,{once:true});
+}
+function toggleMax(p){ if(p.g.max){ p.g.max=false; } else { p.prev={...p.g}; p.g.max=true; } focus(p); }
+function minimize(p){ p.g.min=true; if(focused===p) focused=null; wins.forEach(apply); persist(); }
+function closeWin(p){ p.task.remove(); p.el.remove(); clearInterval(p.t); wins.delete(p.src.id); layout=layout.filter(i=>i!==p.src.id); persist(true); $("#empty").hidden=wins.size>0; }
+
+let timer; function persist(now){ clearTimeout(timer); timer=setTimeout(()=>{
+  const windows={}; wins.forEach((p,id)=>windows[id]={...p.g}); api("/layout","PUT",{ids:[...wins.keys()],windows}).catch(()=>{}); }, now?0:500); }
+
+function openWin(src){
+  if(wins.has(src.id)){ focus(wins.get(src.id)); return; }
+  const n=wins.size, d=desk(), s=saved[src.id];
+  const p={src,items:[],cur:null,z:++Z,viewer:el("div",{className:"viewer"}),list:el("div",{className:"list"}),
+    g:s?{...s}:{x:24+(n%8)*34,y:16+(n%8)*30,w:Math.min(500,d.width-40),h:Math.min(380,d.height-30),min:false,max:false}};
+  const btn=(t,title,f)=>{const b=el("button",{textContent:t,title}); b.onclick=e=>{e.stopPropagation(); f();}; return b;};
+  const title=el("div",{className:"title"},el("b",{textContent:src.name}),el("span",{className:"tag",textContent:src.type}),
+    btn("⏭","Next item",()=>{const i=p.items.findIndex(x=>x.id===p.cur?.id); if(p.items.length) show(p,p.items[(i+1)%p.items.length]);}),
+    btn("☰","Show/hide list",()=>p.el.classList.toggle("nolist")),
+    btn("↻","Refresh",()=>load(p,true)),
+    btn("—","Minimize",()=>minimize(p)), btn("▢","Maximize / restore",()=>toggleMax(p)), btn("✕","Close",()=>closeWin(p)));
+  const shield=el("div",{className:"shield"}), grip=el("div",{className:"grip"});
+  p.el=el("div",{className:"win"},title,el("div",{className:"body"},p.viewer,p.list,shield),grip);
+  p.task=el("button",{textContent:src.name,title:src.name}); p.task.onclick=()=>{ if(focused===p&&!p.g.min) minimize(p); else focus(p); };
+  $("#tasks").append(p.task); $("#desk").append(p.el); wins.set(src.id,p); $("#empty").hidden=true;
+  title.addEventListener("pointerdown",e=>dragStart(p,e,"move")); grip.addEventListener("pointerdown",e=>dragStart(p,e,"size"));
+  title.addEventListener("dblclick",e=>{ if(!e.target.closest("button")) toggleMax(p); });
+  p.el.addEventListener("pointerdown",()=>{ if(focused!==p) focus(p); },true);
+  constrain(p); apply(p); focus(p); load(p); p.t=setInterval(()=>load(p,true),5*60e3);
+}
+function arrange(kind){
+  const list=[...wins.values()].filter(p=>!p.g.min), d=desk(); if(!list.length) return;
+  list.forEach((p,i)=>{ p.g.max=false;
+    if(kind==="tile"){ const cols=Math.ceil(Math.sqrt(list.length)), rows=Math.ceil(list.length/cols), w=d.width/cols, h=d.height/rows;
+      Object.assign(p.g,{x:(i%cols)*w+3,y:Math.floor(i/cols)*h+3,w:w-6,h:h-6}); }
+    else Object.assign(p.g,{x:24+i*34,y:16+i*30,w:Math.min(520,d.width-60),h:Math.min(390,d.height-40)});
+    p.z=++Z; constrain(p); apply(p); });
+  persist(true);
+}
+addEventListener("resize",()=>wins.forEach(p=>{constrain(p);apply(p);}));
+$("#tile").onclick=()=>arrange("tile"); $("#cascade").onclick=()=>arrange("cascade");
+$("#refreshall").onclick=()=>wins.forEach(p=>load(p,true));
+
+// ---------- sources & account ----------
+function renderManage(){
+  $("#srclist").replaceChildren(...sources.map(s=>{
+    const open=el("button",{textContent:"Open",type:"button"}); open.onclick=()=>{openWin(s); if(!layout.includes(s.id)) layout.push(s.id); persist(true);};
+    const del=el("button",{textContent:"Delete",type:"button"}); del.onclick=async()=>{ await api("/sources/"+s.id,"DELETE"); const p=wins.get(s.id); if(p) closeWin(p); await init(false); renderManage(); };
+    return el("div",{className:"row"},el("span",{textContent:`${s.name} · ${s.type}`}),open,del);}));
+}
+async function init(draw=true){
+  try{ const d=await api("/sources"); sources=d.sources; layout=d.layout; saved=d.windows||{}; msg("");
+    if(draw) layout.map(id=>sources.find(s=>s.id===id)).filter(Boolean).forEach(openWin);
+  }catch(e){ msg(e.message) }
+}
+$("#manage").onclick=async()=>{ await init(false); renderManage(); $("#dlg").showModal(); };
+$("#addsrc").onclick=async()=>{ try{ const s=await api("/sources","POST",{type:$("#ty").value,ref:$("#rf").value,name:$("#nm").value}); sources.push(s); layout.push(s.id); openWin(s); persist(true); $("#rf").value=$("#nm").value=""; msg("added "+s.name);}catch(e){msg(e.message)} };
+$("#yt").onclick=()=>location.href="/auth/google/start";
+$("#out").onclick=async()=>{ await api("/auth/logout","POST"); location.href="/login.html"; };
+$("#invite").onclick=async()=>{ try{ const j=await api("/admin/invite","POST"); prompt("One-time invite (valid 7 days). Copy it:",j.invite);}catch(e){msg(e.message)} };
+$("#tok").onclick=async()=>{ try{ const j=await api("/token","POST"); prompt("Userscript token (shown once). Copy it:",j.token);}catch(e){msg(e.message)} };
+(async()=>{ try{ const me=await api("/auth/me"); $("#who").textContent=me.user+(me.admin?" (admin)":"");
+  $("#invite").hidden=!me.admin; $("#yt").hidden=!me.google.configured||me.google.linked; await init(); }catch(e){} })();
+</script>

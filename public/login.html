@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in</title>
+<style>
+ :root{color-scheme:dark} body{margin:0;font:15px system-ui;background:#111;color:#eee;display:grid;place-items:center;min-height:100vh}
+ form{background:#1b1b1b;padding:1.5rem;border-radius:12px;width:min(340px,92vw);display:flex;flex-direction:column;gap:.6rem}
+ input,button{background:#222;color:#eee;border:1px solid #444;border-radius:6px;padding:.55rem .7rem;font:inherit}
+ button{cursor:pointer;background:#2b5cff;border:0} a{color:#8cf;cursor:pointer;font-size:13px}
+ .err{color:#f88;min-height:1.2em;font-size:13px} #inv{display:none}
+</style>
+<form id="f">
+ <h2 id="h" style="margin:0">Sign in</h2>
+ <input id="u" placeholder="Username" autocomplete="username" required>
+ <input id="p" type="password" placeholder="Password (10+ characters)" autocomplete="current-password" required>
+ <input id="inv" placeholder="Invite code (or setup code for the first account)">
+ <div class="err" id="e"></div>
+ <button id="go">Sign in</button>
+ <a id="sw">Have an invite? Create an account</a>
+</form>
+<script>
+let reg=false; const $=s=>document.querySelector(s);
+$("#sw").onclick=()=>{reg=!reg; $("#inv").style.display=reg?"block":"none"; $("#go").textContent=$("#h").textContent=reg?"Create account":"Sign in";
+  $("#p").autocomplete=reg?"new-password":"current-password"; $("#sw").textContent=reg?"Already have an account? Sign in":"Have an invite? Create an account"};
+$("#f").onsubmit=async e=>{e.preventDefault(); $("#e").textContent="";
+  const r=await fetch(reg?"/auth/register":"/auth/login",{method:"POST",headers:{"content-type":"application/json","x-csrf":"1"},
+    body:JSON.stringify({username:$("#u").value,password:$("#p").value,invite:$("#inv").value})});
+  const j=await r.json().catch(()=>({})); if(r.ok) location.href="/wall.html"; else $("#e").textContent=j.error||r.status;};
+</script>

@@ -1,0 +1,128 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YT Helper: lanes</title>
+<style>
+ :root{color-scheme:dark}
+ body{margin:0;font:14px system-ui;background:#111;color:#eee}
+ header{display:flex;gap:.5rem;align-items:center;padding:.5rem;background:#1b1b1b;flex-wrap:wrap}
+ input,select,textarea,button{background:#222;color:#eee;border:1px solid #444;border-radius:6px;padding:.35rem .6rem}
+ button{cursor:pointer} button:hover{background:#333}
+ #grid{display:grid;gap:6px;padding:6px;grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}
+ .pane{background:#1a1a1a;border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:6px;min-height:300px}
+ .bar{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+ .slot{aspect-ratio:16/9;background:#000;border-radius:6px;overflow:hidden}.slot iframe{width:100%;height:100%}.now{color:#999;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .pane iframe{width:100%;aspect-ratio:16/9;border:0;background:#000;border-radius:6px}
+ .feed{overflow:auto;max-height:240px;display:flex;flex-direction:column;gap:2px}
+ .feed div{padding:4px 6px;border-radius:4px;cursor:pointer} .feed div:hover{background:#2a2a2a}
+ .feed small{color:#999;display:block}
+ dialog{background:#1b1b1b;color:#eee;border:1px solid #444;border-radius:10px;width:min(520px,92vw)}
+ dialog textarea,dialog input{width:100%;box-sizing:border-box;margin:.2rem 0 .6rem}
+ .msg{color:#8bc;font-size:12px;min-height:1em}
+</style>
+<header>
+ <b>YT Helper</b>
+ <a href="/wall.html" style="color:#8cf">Feed Wall</a>
+ <button id="add">+ Pane</button>
+ <button id="wall">▦ Wall (all channels)</button>
+ <button id="pls">▦ Playlists</button>
+ <button id="mute">Mute all</button>
+ <button id="edit">Manage lanes</button>
+ <span class="msg" id="msg"></span>
+</header>
+<div id="grid"></div>
+
+<dialog id="pdlg"><form method="dialog">
+ <h3>Play my playlists</h3><div id="plist" style="max-height:50vh;overflow:auto"></div>
+ <label><input id="pshuf" type="checkbox" style="width:auto"> Shuffle each playlist</label>
+ <div style="margin-top:.6rem"><button value="x" id="pgo">Play selected</button> <button value="x">Close</button></div>
+</form></dialog>
+<dialog id="dlg"><form method="dialog">
+ <h3>Lane</h3>
+ <input id="pn" placeholder="Name (e.g. Woodworking)">
+ <label>Channels (one per line: @handle or UC… ID)</label><textarea id="pc" rows="4"></textarea>
+ <label>Search topics (one per line)</label><textarea id="pq" rows="3"></textarea>
+ <label><input id="pa" type="checkbox" style="width:auto"> Allow like/save through my account (affects that account's recommendations)</label>
+ <div style="margin-top:.6rem"><button value="x" id="psave">Save lane</button> <button value="x" id="pdel">Delete</button> <button value="x">Close</button></div>
+</form></dialog>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+const $=s=>document.querySelector(s), msg=t=>$("#msg").textContent=t;
+const api=async(path,method="GET",body)=>{
+  const r=await fetch("/api"+path,{method,headers:{"content-type":"application/json","x-csrf":"1"},body:body&&JSON.stringify(body)});
+  if(r.status===401){ location.href="/login.html"; throw new Error("login required"); }
+  const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||r.status); return j;
+};
+let lanes=[];
+const loadLanes=async()=>{ try{lanes=await api("/profiles"); msg("")}catch(e){msg(e.message)} refreshSelects(); };
+const refreshSelects=()=>document.querySelectorAll(".pane select").forEach(s=>{const v=s.value;
+  s.innerHTML=lanes.map(l=>`<option>${l.name}</option>`).join(""); if(v) s.value=v;});
+
+function addPane(){
+  const p=document.createElement("div"); p.className="pane";
+  p.innerHTML=`<div class="bar"><select></select><button data-a="refresh">↻ Feed</button>
+   <button data-a="like">👍</button><button data-a="save">Save</button><button data-a="close">✕</button></div>
+   <div class="player"></div><div class="feed"></div>`;
+  let cur=null;
+  const sel=p.querySelector("select");
+  const lane=()=>encodeURIComponent(sel.value);
+  const refresh=async()=>{ if(!sel.value) return; const f=p.querySelector(".feed"); f.textContent="…";
+    try{ const items=await api(`/profiles/${lane()}/feed`); f.innerHTML="";
+      items.forEach(i=>{const d=document.createElement("div"); d.innerHTML=`${i.title.replace(/</g,"&lt;")}<small>${i.channel.replace(/</g,"&lt;")}</small>`;
+        d.onclick=()=>{cur=i.id; p.querySelector(".player").innerHTML=`<iframe src="https://www.youtube-nocookie.com/embed/${i.id}?autoplay=1" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+          api(`/profiles/${lane()}/seen`,"POST",{video:i.id}).catch(()=>{}); d.remove();}; f.append(d);});
+      if(!items.length) f.textContent="Nothing yet: add channels or topics to this lane.";
+    }catch(e){f.textContent=e.message}};
+  p.onclick=async e=>{const a=e.target.dataset?.a; if(!a) return;
+    if(a==="close") return p.remove();
+    if(a==="refresh") return refresh();
+    if(!cur) return msg("Pick a video first.");
+    try{ await api(`/profiles/${lane()}/${a}`,"POST",{video:cur}); msg(a+" ✓ ("+sel.value+")"); }catch(err){msg(err.message)} };
+  sel.onchange=()=>{p.querySelector(".player").innerHTML=""; cur=null; refresh()};
+  $("#grid").append(p); sel.innerHTML=lanes.map(l=>`<option>${l.name}</option>`).join(""); refresh();
+}
+$("#add").onclick=async()=>{ if(!lanes.length) await loadLanes(); addPane(); };
+loadLanes();
+
+// ---- wall: one autoplaying pane per channel ----
+const players=[]; let apiReady=new Promise(r=>{window.onYouTubeIframeAPIReady=r; if(window.YT&&YT.Player) r()});
+function addQueuePane(ref,url,shuffle){
+  const p=document.createElement("div"); p.className="pane";
+  p.innerHTML=`<div class="bar"><b class="t">${ref.replace(/</g,"&lt;")}</b><button data-a="next">⏭</button><button data-a="close">✕</button></div><div class="slot"><div></div></div><small class="now"></small>`;
+  $("#grid").append(p);
+  let q=[],i=0,pl=null;
+  const play=()=>{ if(!q.length) return; const v=q[i%q.length]; p.querySelector(".now").textContent=v.title; pl.loadVideoById(v.id); };
+  (async()=>{
+    try{ q=await api(url); if(shuffle) q.sort(()=>Math.random()-.5); }catch(e){ p.querySelector(".now").textContent=e.message; return; }
+    if(!q.length){ p.querySelector(".now").textContent="No videos found."; return; }
+    if(url.startsWith("/channels")) p.querySelector(".t").textContent=q[0].channel||ref;
+    await apiReady;
+    pl=new YT.Player(p.querySelector(".slot div"),{host:"https://www.youtube-nocookie.com",width:"100%",videoId:q[0].id,
+      playerVars:{autoplay:1,mute:1,playsinline:1,rel:0},
+      events:{onReady:e=>{e.target.mute();e.target.playVideo(); p.querySelector(".now").textContent=q[0].title},
+              onStateChange:e=>{ if(e.data===0){ i++; play(); } }}});
+    players.push(pl);
+  })();
+  p.onclick=e=>{ const a=e.target.dataset?.a;
+    if(a==="close"){ if(pl){players.splice(players.indexOf(pl),1); pl.destroy();} return p.remove(); }
+    if(a==="next"){ i++; return play(); }
+    if(pl&&pl.unMute&&!e.target.closest("button")){ players.forEach(x=>x.mute&&x.mute()); pl.unMute(); pl.setVolume(70); msg("Sound: "+(q[0]?.channel||ref)); } };
+}
+$("#wall").onclick=async()=>{
+  if(!lanes.length) await loadLanes();
+  const refs=[...new Set(lanes.flatMap(l=>l.channels))].slice(0,12);
+  if(!refs.length) return msg("Add channels to a lane first (Manage lanes).");
+  refs.forEach(r=>addQueuePane(r,"/channels/feed?ref="+encodeURIComponent(r)));
+};
+$("#pls").onclick=async()=>{
+  try{ const pl=await api("/playlists");
+    $("#plist").innerHTML=pl.map((x,i)=>`<label style="display:block;padding:2px 0"><input type="checkbox" style="width:auto" data-id="${x.id}" data-t="${x.title.replace(/"/g,"&quot;").replace(/</g,"&lt;")}" ${i<9?"checked":""}> ${x.title.replace(/</g,"&lt;")} <small>(${x.count})</small></label>`).join("")||"No playlists found.";
+    $("#pdlg").showModal(); }catch(e){ msg(e.message) } };
+$("#pgo").onclick=()=>{ const sh=$("#pshuf").checked;
+  [...document.querySelectorAll("#plist input:checked")].slice(0,12).forEach(c=>addQueuePane(c.dataset.t,"/playlists/"+c.dataset.id+"/items",sh)); };
+$("#mute").onclick=()=>players.forEach(x=>x.mute&&x.mute());
+$("#edit").onclick=()=>{ $("#dlg").showModal(); };
+const lines=s=>s.split("\n").map(x=>x.trim()).filter(Boolean);
+$("#pn").onchange=()=>{const l=lanes.find(x=>x.name===$("#pn").value); if(l){$("#pc").value=l.channels.join("\n");$("#pq").value=l.queries.join("\n");$("#pa").checked=l.canAct}};
+$("#psave").onclick=async()=>{ try{ await api("/profiles/"+encodeURIComponent($("#pn").value.trim()),"PUT",{channels:lines($("#pc").value),queries:lines($("#pq").value),canAct:$("#pa").checked}); await loadLanes(); msg("lane saved"); }catch(e){msg(e.message)} };
+$("#pdel").onclick=async()=>{ try{ await api("/profiles/"+encodeURIComponent($("#pn").value.trim()),"DELETE"); await loadLanes(); }catch(e){msg(e.message)} };
+</script>
